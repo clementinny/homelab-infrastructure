@@ -18,40 +18,25 @@ That creates random passwords, starts 15 containers, gives every service a name 
 ## What runs here
 
 ```mermaid
-flowchart LR
-    device([Phone or laptop]) -->|Tailscale VPN| dns & proxy
+flowchart TB
+    device([Phone or laptop]) -->|Tailscale VPN| entry
 
     subgraph host[Ubuntu Server]
-        dns[AdGuard Home<br/>names + ad blocking]
-        proxy[Nginx Proxy Manager]
-
-        subgraph apps[Apps]
-            homepage[Homepage]
-            nextcloud[Nextcloud]
-            jellyfin[Jellyfin]
-            portainer[Portainer]
-            kuma[Uptime Kuma]
-        end
-
-        subgraph metrics[Metrics network, no internet]
-            grafana[Grafana]
-            prometheus[Prometheus]
-            exporters[node-exporter<br/>cAdvisor<br/>blackbox]
-        end
-
-        subgraph database[Database network, no internet]
-            db[(MariaDB)]
-        end
-
+        entry[AdGuard Home: names and ad blocking<br/>Nginx Proxy Manager: routing]
+        apps[Homepage, Nextcloud, Jellyfin<br/>Uptime Kuma, Portainer]
+        metrics[Grafana, Prometheus, exporters<br/><i>network without internet</i>]
+        db[(MariaDB<br/><i>network without internet</i>)]
+        restic[restic]
         alerts[Alertmanager]
-        restic[restic backup]
     end
 
-    proxy --> apps & grafana
-    nextcloud --> db
-    grafana --> prometheus --> exporters
-    prometheus --> alerts -->|outage, full disk, old backup| discord([Discord])
-    restic -->|encrypted| storage([Other disk or S3])
+    entry --> apps & metrics
+    apps -->|Nextcloud| db
+    apps -.-> restic
+    db -.-> restic
+    metrics --> alerts
+    restic -->|encrypted backup| storage([Other disk or S3])
+    alerts -->|outage, full disk, old backup| discord([Discord])
 ```
 
 | | |
