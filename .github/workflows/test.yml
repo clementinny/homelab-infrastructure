@@ -1,0 +1,47 @@
+name: test
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  static:
+    name: Scripts, configs and alert rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck -x lab tests/*.sh
+      - run: ./lab init && docker compose --profile tools config --quiet
+      - name: Alert rules, with simulated outages
+        run: |
+          prom() { docker run --rm -v "$PWD:/w" -w /w/tests --entrypoint promtool prom/prometheus:v3.17.0 "$@"; }
+          prom check config ../config/prometheus/prometheus.yml
+          prom test rules alerts.test.yml
+          docker run --rm -v "$PWD/config/alertmanager:/c" --entrypoint amtool prom/alertmanager:v0.35.1 check-config /c/none.yml /c/discord.yml
+
+  stack:
+    name: Start everything, then break it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./tests/stack.sh
+      - name: Pictures of the running lab
+        run: npm install --no-save --no-package-lock playwright-core && cp tests/screenshots.mjs . && node screenshots.mjs
+      - uses: actions/upload-artifact@v7
+        with: { name: screenshots, path: screenshots }
+      - if: failure()
+        run: docker compose ps -a; docker compose logs --tail 40
+
+  recovery:
+    name: Delete all data, restore from backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./tests/recovery.sh
+      - if: failure()
+        run: docker compose ps -a; docker compose logs --tail 40

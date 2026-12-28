@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# One command for the whole homelab. Run ./lab help
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+GENERATED=(NPM_PASSWORD NEXTCLOUD_PASSWORD GRAFANA_PASSWORD PORTAINER_PASSWORD
+           ADGUARD_PASSWORD DB_PASSWORD DB_ROOT_PASSWORD RESTIC_PASSWORD)
+# These keep a database file in their volume, so they are frozen while it is copied.
+FROZEN_DURING_BACKUP=(npm uptime-kuma jellyfin portainer grafana)
+
+say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+dc() { docker compose "$@"; }
+occ() { dc exec -T -u www-data nextcloud php occ "$@" </dev/null; }
+restic() { dc run --rm -T restic "$@" </dev/null; }
+restic_sh() { dc run --rm -T --entrypoint sh restic -euc "$1"; }
+proxy_hosts() { grep -Ev '^[[:space:]]*(#|$)' config/proxy-hosts.txt; }
+
+load_env() {
+  [ -f .env ] || die "no .env yet. Run ./lab init"
+  set -a
+  # shellcheck source=/dev/null
+  . ./.env
+  set +a
+}
+
+# Two backups, or a backup during a restore, would damage each other.
+lock() {
+  exec 9>.lab.lock
+  flock -n 9 || die "another ./lab command is still working"
+}
+
+cmd_init() {
+  local tool key ip
+  for tool in docker curl jq openssl flock; do
+    command -v "$tool" >/dev/null || die "$tool is missing. See COMMANDS.md"
+  done
+  docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing"
+
+  if [ ! -f .env ]; then
+    say "Creating .env with new random passwords"
+    ip=$(tailscale ip -4 2>/dev/null | head -n 1 || true)
+    (umask 077 && cp .env.example .env)
+    chmod 600 .env
+    sed -i "s|^LAB_IP=.*|LAB_IP=${ip:-127.0.0.1}|" .env
+    for key in "${GENERATED[@]}"; do
+      sed -i "s|^$key=.*|$key=$(openssl rand -hex 16)|" .env
+    done
+  fi
+  load_env
+
+  mkdir -p secrets "${MEDIA_DIR:-./media}" "${BACKUP_DIR:-./backups}"
+  chmod 700 secrets
+  printf '%s' "$PORTAINER_PASSWORD" > secrets/portainer
+  [ -f secrets/discord ] || : > secrets/discord
+  # Alertmanager does not run as root; the folder above keeps other users out.
+  chmod 644 secrets/discord
+}
+
+# AdGuard Home has no setup variables, so its first config file is written for it.
+seed_adguard() {
+  local conf=/opt/adguardhome/conf/AdGuardHome.yaml hash
+  if dc run --rm -T --no-deps --entrypoint sh adguard -c "test -s $conf" </dev/null 2>/dev/null; then
+    return
+  fi
+  say "Writing the first AdGuard Home config"
+  hash=$(printf '%s' "$ADGUARD_PASSWORD" |
+    docker run --rm -i httpd:2.4-alpine htpasswd -niB admin | head -n 1 | cut -d: -f2)
+  sed -e "s|@HASH@|$hash|" -e "s|@DOMAIN@|$LAB_DOMAIN|" -e "s|@IP@|$LAB_IP|" \
+      config/adguard/AdGuardHome.yaml |
+    dc run --rm -T --no-deps --entrypoint sh adguard -c "umask 077; cat > $conf"
+}
+
+npm_api() { # METHOD PATH [JSON]
+  curl -sS --fail-with-body -m 30 -X "$1" "http://127.0.0.1:8181/api$2" \
+    -H 'Content-Type: application/json' ${NPM_TOKEN:+-H "Authorization: Bearer $NPM_TOKEN"} \
+    ${3:+--data "$3"}
+}
+
+npm_login() {
+  local body
+  body=$(jq -n --arg i "admin@$LAB_DOMAIN" --arg s "$NPM_PASSWORD" '{identity: $i, secret: $s}')
+  NPM_TOKEN=$(npm_api POST /tokens "$body" 2>/dev/null | jq -r '.token // empty')
+  [ -n "$NPM_TOKEN" ]
+}
+
+# Creates the missing proxy hosts and leaves existing ones alone.
+configure_proxy() {
+  local name container port existing
+  NPM_TOKEN=
+  if ! npm_login; then
+    # Nginx Proxy Manager can also create this account from environment variables,
+    # but then it prints the password in its log.
+    npm_api POST /users "$(jq -n --arg e "admin@$LAB_DOMAIN" --arg s "$NPM_PASSWORD" \
+      '{name: "Administrator", nickname: "Admin", email: $e, roles: ["admin"],
+        auth: {type: "password", secret: $s}}')" >/dev/null ||
+      die "Nginx Proxy Manager refused the password in .env"
+    npm_login || die "cannot sign in to Nginx Proxy Manager"
+  fi
+  existing=$(npm_api GET /nginx/proxy-hosts | jq -r '.[].domain_names[]')
+  while read -r name container port _; do
+    grep -qxF "$name.$LAB_DOMAIN" <<<"$existing" && continue
+    say "Routing $name.$LAB_DOMAIN to $container:$port"
+    npm_api POST /nginx/proxy-hosts "$(jq -n --arg d "$name.$LAB_DOMAIN" --arg h "$container" \
+      --argjson p "$port" '{domain_names: [$d], forward_scheme: "http", forward_host: $h,
+        forward_port: $p, allow_websocket_upgrade: true}')" >/dev/null
+  done < <(proxy_hosts)
+}
+
+cmd_up() {
+  cmd_init
+  seed_adguard
+  say "Starting the containers (the first start downloads the images)"
+  dc up -d --wait --wait-timeout 900
+  configure_proxy
+  occ background:cron >/dev/null
+  cmd_check
+  cmd_urls
+}
+
+cmd_check() {
+  local name path code failed=0 public try
+  load_env
+  report() { # OK? TEXT
+    if [ "$1" = yes ]; then printf '  \033[32m✓\033[0m %s\n' "$2"
+    else printf '  \033[31m✗\033[0m %s\n' "$2"; failed=1; fi
+  }
+
+  say "Services, through the proxy"
+  while read -r name _ _ path; do
+    for try in {1..12}; do
+      code=$(curl -sL -o /dev/null -w '%{http_code}' -m 10 \
+        --resolve "$name.$LAB_DOMAIN:80:$LAB_IP" "http://$name.$LAB_DOMAIN$path" || true)
+      [ "$code" = 200 ] && break
+      [ "$try" = 12 ] || sleep 5
+    done
+    report "$([ "$code" = 200 ] && echo yes)" "$name.$LAB_DOMAIN answers $code"
+  done < <(proxy_hosts)
+
+  say "DNS"
+  lookup() { dc exec -T adguard nslookup -type=a "$1" 127.0.0.1 </dev/null 2>/dev/null | tail -n +3; }
+  report "$(lookup "homepage.$LAB_DOMAIN" | grep -qF "$LAB_IP" && echo yes)" \
+    "*.$LAB_DOMAIN points to $LAB_IP"
+  report "$(lookup doubleclick.net | grep -qF 0.0.0.0 && echo yes)" "doubleclick.net is blocked"
+
+  say "Exposure"
+  # Docker writes its own firewall rules, so UFW does not protect a port published on 0.0.0.0.
+  public=$(docker ps --filter label=com.docker.compose.project=homelab \
+    --format '{{.Names}} {{.Ports}}' | grep -E '0\.0\.0\.0:|\[?::\]?:' || true)
+  report "$([ -z "$public" ] && echo yes)" "no port is open on every network interface ${public}"
+
+  [ "$failed" = 0 ] || die "some checks failed"
+}
+
+cmd_urls() {
+  local name
+  load_env
+  say "Open http://homepage.$LAB_DOMAIN (devices must use $LAB_IP as their DNS server)"
+  while read -r name _; do printf '  http://%s.%s\n' "$name" "$LAB_DOMAIN"; done < <(proxy_hosts)
+  echo "  Passwords are in .env. The user is admin (admin@$LAB_DOMAIN for proxy)."
+}
+
+running() { # the services from the arguments that are running now
+  local active
+  active=$(dc ps --services --status running)
+  printf '%s\n' "$@" | grep -xF "$active" || true
+}
+
+resume_after_backup() {
+  local paused
+  paused=$(dc ps --services --status paused)
+  # shellcheck disable=SC2086
+  [ -z "$paused" ] || dc unpause $paused >/dev/null 2>&1 || true
+  occ maintenance:mode --off >/dev/null 2>&1 || true
+}
+
+cmd_backup() {
+  local run frozen
+  load_env
+  lock
+  run="run-$(date -u +%Y%m%dT%H%M%SZ)"
+  restic cat config >/dev/null 2>&1 || { say "Creating the encrypted repository"; restic init; }
+  trap resume_after_backup EXIT
+
+  say "Nextcloud: database and files"
+  occ maintenance:mode --on >/dev/null
+  # The expansion belongs to the shell inside the container.
+  # shellcheck disable=SC2016
+  dc exec -T db sh -c 'exec mariadb-dump --single-transaction --default-character-set=utf8mb4 \
+      -uroot -p"$MARIADB_ROOT_PASSWORD" nextcloud' </dev/null |
+    restic_sh 'cat > /lab/nextcloud/dump/nextcloud.sql'
+  restic backup --quiet --host homelab --tag nextcloud --tag "$run" /lab/nextcloud
+  occ maintenance:mode --off >/dev/null
+
+  say "Settings of the other services"
+  mapfile -t frozen < <(running "${FROZEN_DURING_BACKUP[@]}")
+  [ "${#frozen[@]}" = 0 ] || dc pause "${frozen[@]}" >/dev/null 2>&1
+  restic backup --quiet --host homelab --tag apps --tag "$run" /lab/apps
+  resume_after_backup
+  trap - EXIT
+
+  say "Removing old snapshots and checking the repository"
+  restic forget --quiet --host homelab --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
+  restic check --quiet
+  restic_sh "echo homelab_backup_last_success_timestamp_seconds $(date +%s) > /textfile/backup.tmp
+    mv /textfile/backup.tmp /textfile/backup.prom" </dev/null
+  say "Backup $run is complete"
+}
+
+cmd_restore() {
+  local run='' answer arg
+  for arg in "$@"; do
+    case $arg in
+      --yes) answer=restore ;;
+      run-*) run=$arg ;;
+      *) die "usage: ./lab restore [run-...] [--yes]" ;;
+    esac
+  done
+  cmd_init
+  lock
+  if [ -z "${answer:-}" ]; then
+    echo "This replaces the current data of every service with the backup${run:+ $run}."
+    read -r -p 'Type "restore" to continue: ' answer
+  fi
+  [ "$answer" = restore ] || die "nothing was changed"
+  # Fail before stopping anything if the backup is missing.
+  local part
+  for part in nextcloud apps; do
+    restic snapshots --json --host homelab --tag "$part${run:+,$run}" | jq -e 'length > 0' >/dev/null ||
+      die "no $part backup found${run:+ for $run}"
+  done
+
+  say "Stopping the services"
+  dc down --remove-orphans
+  for part in nextcloud apps; do
+    say "Restoring $part"
+    restic restore --quiet --host homelab --tag "$part${run:+,$run}" \
+      "latest:/lab/$part" --target "/lab/$part" --delete
+  done
+
+  say "Importing the database"
+  dc up -d --wait --wait-timeout 300 db
+  # shellcheck disable=SC2016
+  restic_sh 'cat /lab/nextcloud/dump/nextcloud.sql' </dev/null |
+    dc exec -T db sh -euc '
+      export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"
+      mariadb -uroot -e "DROP DATABASE IF EXISTS nextcloud; CREATE DATABASE nextcloud CHARACTER SET utf8mb4"
+      exec mariadb -uroot nextcloud'
+  dc up -d --wait --wait-timeout 900
+  occ maintenance:mode --off >/dev/null
+  cmd_up
+}
+
+cmd_backups() { load_env; restic snapshots --host homelab; }
+
+cmd_schedule() {
+  local line="30 3 * * * $PWD/lab backup >>$PWD/backup.log 2>&1 # homelab-backup"
+  { crontab -l 2>/dev/null | grep -v '# homelab-backup$' || true; echo "$line"; } | crontab -
+  say "A backup will run every night at 03:30. Its log is backup.log"
+}
+
+cmd_alerts() {
+  local url
+  cmd_init
+  if [ -t 0 ]; then read -r -s -p 'Discord webhook URL: ' url; echo; else read -r url; fi
+  [[ $url == http* ]] || die "that is not a URL"
+  printf '%s' "$url" > secrets/discord
+  sed -i 's|^ALERT_CHANNEL=.*|ALERT_CHANNEL=discord|' .env
+  load_env
+  dc up -d --force-recreate --no-deps alertmanager
+  say "Alerts now go to Discord"
+}
+
+cmd_update() { cmd_backup; flock -u 9; dc pull; cmd_up; }
+cmd_down() { load_env; dc down; }
+
+cmd_help() {
+  cat <<'HELP'
+Usage: ./lab COMMAND
+
+  up            Start everything, set up the proxy, run the checks
+  check         Test every service, DNS and open ports
+  urls          Show the addresses
+  down          Stop everything (the data stays)
+
+  backup        Make an encrypted backup now
+  schedule      Make one every night at 03:30
+  backups       List the backups
+  restore       Go back to the last backup, or to a given run-...
+
+  alerts        Send alerts to a Discord channel
+  update        Back up, download the pinned images, restart
+  init          Only create .env and the secrets (up does this too)
+HELP
+}
+
+case ${1:-help} in
+  init|up|check|urls|down|backup|backups|schedule|restore|alerts|update) "cmd_$1" "${@:2}" ;;
+  help|-h|--help) cmd_help ;;
+  *) cmd_help; exit 2 ;;
+esac

@@ -1,0 +1,15 @@
+modules:
+  http:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+  dns_ad_blocked:
+    prober: dns
+    timeout: 5s
+    dns:
+      preferred_ip_protocol: ip4
+      query_name: doubleclick.net
+      query_type: A
+      validate_answer_rrs:
+        fail_if_none_matches_regexp: ['\s0\.0\.0\.0$']

@@ -1,0 +1,26 @@
+rule_files: [../config/prometheus/alerts.yml]
+evaluation_interval: 15s
+tests:
+  - name: a restart shorter than a minute stays quiet, a real outage does not
+    interval: 15s
+    input_series:
+      - { series: 'probe_success{job="services",service="jellyfin"}', values: "1x4 0 0 0 1x10 0x20" }
+    alert_rule_test:
+      - { eval_time: 2m, alertname: ServiceDown, exp_alerts: [] }
+      - eval_time: 7m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: services, service: jellyfin }
+            exp_annotations: { summary: jellyfin is not answering }
+
+  - name: a backup that stopped running is noticed after 26 hours
+    interval: 10m
+    input_series:
+      - { series: homelab_backup_last_success_timestamp_seconds, values: "0x200" }
+    alert_rule_test:
+      - { eval_time: 25h, alertname: BackupTooOld, exp_alerts: [] }
+      - eval_time: 27h
+        alertname: BackupTooOld
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations: { summary: The last good backup is 1d 3h 0m 0s old }

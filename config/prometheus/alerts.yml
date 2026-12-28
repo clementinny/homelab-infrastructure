@@ -1,0 +1,52 @@
+groups:
+  - name: homelab
+    rules:
+      - alert: ServiceDown
+        expr: probe_success{job="services"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }} is not answering"
+
+      - alert: AdBlockingBroken
+        expr: probe_success{job="ad-blocking"} == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "AdGuard no longer blocks a known ad server"
+
+      - alert: ExporterDown
+        expr: up == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "No metrics from {{ $labels.instance }}"
+
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.10
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the disk is free"
+
+      - alert: MemoryAlmostFull
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the memory is available"
+
+      # A backup job that silently stops is worse than one that fails loudly.
+      - alert: BackupTooOld
+        expr: time() - homelab_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "The last good backup is {{ $value | humanizeDuration }} old"
+
+      - alert: BackupNeverRan
+        expr: absent(homelab_backup_last_success_timestamp_seconds)
+        for: 24h
+        labels: { severity: warning }
+        annotations:
+          summary: "No backup has ever finished. Run ./lab backup, then ./lab schedule"

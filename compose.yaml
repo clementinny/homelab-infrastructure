@@ -1,0 +1,266 @@
+name: homelab
+
+x-base: &base
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  # ---- Entry point -----------------------------------------------------------
+
+  npm:
+    <<: *base
+    image: jc21/nginx-proxy-manager:2.17.1
+    environment:
+      TZ: ${TZ}
+      DISABLE_IPV6: "true"
+    ports:
+      - "${LAB_IP:?run ./lab init first}:80:80"
+      # Admin API: this machine only. Other devices use proxy.LAB_DOMAIN.
+      - "127.0.0.1:8181:81"
+    volumes:
+      - npm:/data
+    networks: [proxy]
+    healthcheck:
+      test: ["CMD", "/usr/bin/check-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  adguard:
+    <<: *base
+    image: adguard/adguardhome:v1.0.3
+    environment:
+      TZ: ${TZ}
+    ports:
+      - "${LAB_IP}:53:53/udp"
+      - "${LAB_IP}:53:53/tcp"
+    volumes:
+      - adguard_conf:/opt/adguardhome/conf
+      - adguard_work:/opt/adguardhome/work
+    networks: [proxy]
+
+  homepage:
+    <<: *base
+    image: ghcr.io/gethomepage/homepage:v2.11.0
+    environment:
+      TZ: ${TZ}
+      HOMEPAGE_ALLOWED_HOSTS: homepage.${LAB_DOMAIN},homepage:3000
+      HOMEPAGE_VAR_DOMAIN: ${LAB_DOMAIN}
+    tmpfs: [/app/config]
+    volumes:
+      - ./config/homepage/settings.yaml:/app/config/settings.yaml:ro
+      - ./config/homepage/services.yaml:/app/config/services.yaml:ro
+      - ./config/homepage/widgets.yaml:/app/config/widgets.yaml:ro
+      - ./config/homepage/bookmarks.yaml:/app/config/bookmarks.yaml:ro
+    networks: [proxy, metrics]
+
+  # ---- Applications ----------------------------------------------------------
+
+  nextcloud:
+    <<: *base
+    image: nextcloud:35.0.4-apache
+    environment: &nextcloud-env
+      TZ: ${TZ}
+      MYSQL_HOST: db
+      MYSQL_DATABASE: nextcloud
+      MYSQL_USER: nextcloud
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      NEXTCLOUD_ADMIN_USER: admin
+      NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_PASSWORD}
+      NEXTCLOUD_TRUSTED_DOMAINS: nextcloud.${LAB_DOMAIN} nextcloud localhost
+      OVERWRITECLIURL: http://nextcloud.${LAB_DOMAIN}
+    volumes:
+      - nextcloud:/var/www/html
+    networks: [proxy, database]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost/status.php | grep -q '\"installed\":true'"]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+
+  nextcloud-cron:
+    <<: *base
+    image: nextcloud:35.0.4-apache
+    entrypoint: /cron.sh
+    environment: *nextcloud-env
+    volumes:
+      - nextcloud:/var/www/html
+    networks: [proxy, database]
+    depends_on:
+      nextcloud: { condition: service_healthy }
+
+  db:
+    <<: *base
+    image: mariadb:11.8.10
+    command: --transaction-isolation=READ-COMMITTED
+    environment:
+      TZ: ${TZ}
+      MARIADB_DATABASE: nextcloud
+      MARIADB_USER: nextcloud
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - db:/var/lib/mysql
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  jellyfin:
+    <<: *base
+    image: jellyfin/jellyfin:12.4
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - jellyfin:/config
+      - jellyfin_cache:/cache
+      - ${MEDIA_DIR:-./media}:/media:ro
+    networks: [proxy]
+
+  portainer:
+    <<: *base
+    image: portainer/portainer-ce:2.45.6
+    command: -H unix:///var/run/docker.sock --admin-password-file /run/portainer-password
+    volumes:
+      - portainer:/data
+      - ./secrets/portainer:/run/portainer-password:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [proxy]
+
+  # ---- Monitoring ------------------------------------------------------------
+
+  uptime-kuma:
+    <<: *base
+    image: louislam/uptime-kuma:2.5.13
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - kuma:/app/data
+    networks: [proxy]
+
+  grafana:
+    <<: *base
+    image: grafana/grafana:13.4.1
+    environment:
+      TZ: ${TZ}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+      GF_SERVER_ROOT_URL: http://grafana.${LAB_DOMAIN}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/homelab.json
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/etc/grafana/dashboards:ro
+    networks: [proxy, metrics]
+
+  prometheus:
+    <<: *base
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./config/prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    networks: [metrics]
+
+  alertmanager:
+    <<: *base
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/${ALERT_CHANNEL:-none}.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./config/alertmanager:/etc/alertmanager:ro
+      - ./secrets/discord:/run/discord-webhook:ro
+      - alertmanager:/alertmanager
+    networks: [proxy, metrics]
+
+  # Asks every service "do you answer?" and AdGuard "do you still block ads?".
+  blackbox:
+    <<: *base
+    image: prom/blackbox-exporter:v0.30.0
+    command: --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./config/blackbox:/etc/blackbox:ro
+    networks: [proxy, metrics]
+
+  node-exporter:
+    <<: *base
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+      - textfile:/textfile:ro
+    networks: [metrics]
+
+  cadvisor:
+    <<: *base
+    image: ghcr.io/google/cadvisor:v0.62.0
+    command: --docker_only=true --housekeeping_interval=15s
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    devices: [/dev/kmsg]
+    networks: [metrics]
+
+  # ---- Tools: started on demand by ./lab backup and ./lab restore --------------
+
+  restic:
+    image: restic/restic:0.20.0
+    profiles: [tools]
+    hostname: homelab
+    environment:
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-/repo}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD}
+      RESTIC_CACHE_DIR: /cache
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/repo
+      - restic_cache:/cache
+      - textfile:/textfile
+      - dump:/lab/nextcloud/dump
+      - nextcloud:/lab/nextcloud/html
+      - npm:/lab/apps/npm
+      - adguard_conf:/lab/apps/adguard
+      - kuma:/lab/apps/kuma
+      - jellyfin:/lab/apps/jellyfin
+      - portainer:/lab/apps/portainer
+      - grafana:/lab/apps/grafana
+
+networks:
+  proxy:
+  # No route out: these containers cannot reach the internet and the internet cannot reach them.
+  metrics: { internal: true }
+  database: { internal: true }
+
+volumes:
+  npm:
+  adguard_conf:
+  adguard_work:
+  nextcloud:
+  db:
+  dump:
+  jellyfin:
+  jellyfin_cache:
+  portainer:
+  kuma:
+  grafana:
+  prometheus:
+  alertmanager:
+  textfile:
+  restic_cache:
