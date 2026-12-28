@@ -10,18 +10,19 @@ mkdirSync("screenshots", { recursive: true });
 const browser = await chromium.launch({
   channel: "chrome", args: [`--host-resolver-rules=MAP *.${env.LAB_DOMAIN} ${env.LAB_IP}`],
 });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5 });
+const page = await browser.newPage({ viewport: { width: 1440, height: 510 }, deviceScaleFactor: 1.5 });
 
 await page.goto(site("homepage"));
 await page.waitForTimeout(15000);
 await page.screenshot({ path: "screenshots/homepage.png" });
 
+await page.setViewportSize({ width: 1440, height: 900 });
 // Sign in from inside the page: only the browser knows the lab's names.
 await page.goto(`${site("grafana")}/login`);
 await page.evaluate((password) => fetch("/login", {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: "admin", password }),
 }).then((r) => { if (!r.ok) throw new Error(`Grafana sign-in: ${r.status}`); }), env.GRAFANA_PASSWORD);
-await page.goto(`${site("grafana")}/d/homelab?kiosk&from=now-15m&to=now`);
+await page.goto(`${site("grafana")}/d/homelab?kiosk&from=now-5m&to=now`);
 await page.waitForTimeout(15000);
 await page.screenshot({ path: "screenshots/grafana.png" });
 await browser.close();
