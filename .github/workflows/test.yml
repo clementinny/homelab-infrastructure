@@ -30,7 +30,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: ./tests/stack.sh
       - name: Pictures of the running lab
-        run: npm install --no-save --no-package-lock playwright-core && cp tests/screenshots.mjs . && node screenshots.mjs
+        run: |
+          ./lab backup
+          npm install --no-save --no-package-lock playwright-core
+          cp tests/screenshots.mjs . && node screenshots.mjs
       - uses: actions/upload-artifact@v7
         with: { name: screenshots, path: screenshots }
       - if: failure()

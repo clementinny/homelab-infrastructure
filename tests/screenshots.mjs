@@ -16,7 +16,11 @@ await page.goto(site("homepage"));
 await page.waitForTimeout(15000);
 await page.screenshot({ path: "screenshots/homepage.png" });
 
-await page.context().request.post(`${site("grafana")}/login`, { data: { user: "admin", password: env.GRAFANA_PASSWORD } });
+// Sign in from inside the page: only the browser knows the lab's names.
+await page.goto(`${site("grafana")}/login`);
+await page.evaluate((password) => fetch("/login", {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: "admin", password }),
+}).then((r) => { if (!r.ok) throw new Error(`Grafana sign-in: ${r.status}`); }), env.GRAFANA_PASSWORD);
 await page.goto(`${site("grafana")}/d/homelab?kiosk&from=now-15m&to=now`);
 await page.waitForTimeout(15000);
 await page.screenshot({ path: "screenshots/grafana.png" });
