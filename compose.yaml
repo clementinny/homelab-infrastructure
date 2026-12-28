@@ -22,6 +22,7 @@ services:
       - "127.0.0.1:8181:81"
     volumes:
       - npm:/data
+      - npm_certs:/etc/letsencrypt
     networks: [proxy]
     healthcheck:
       test: ["CMD", "/usr/bin/check-health"]
@@ -236,6 +237,7 @@ services:
       - dump:/lab/nextcloud/dump
       - nextcloud:/lab/nextcloud/html
       - npm:/lab/apps/npm
+      - npm_certs:/lab/apps/npm-certs
       - adguard_conf:/lab/apps/adguard
       - kuma:/lab/apps/kuma
       - jellyfin:/lab/apps/jellyfin
@@ -250,6 +252,7 @@ networks:
 
 volumes:
   npm:
+  npm_certs:
   adguard_conf:
   adguard_work:
   nextcloud:

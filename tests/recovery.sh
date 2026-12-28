@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 . tests/lib.sh
 
 ./lab up
-set -a; . ./.env; set +a
+load_env
 dav() { curl -sS --fail-with-body --resolve "nextcloud.$LAB_DOMAIN:80:$LAB_IP" \
   -u "admin:$NEXTCLOUD_PASSWORD" "http://nextcloud.$LAB_DOMAIN/remote.php/dav/files/admin/$1" "${@:2}"; }
 

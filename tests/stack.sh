@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 start=$SECONDS
 ./lab up
 pass "from nothing to every service answering in $((SECONDS - start))s, images included"
-set -a; . ./.env; set +a
+load_env
 
 [ "$(dig +short @"$LAB_IP" "nextcloud.$LAB_DOMAIN")" = "$LAB_IP" ] || fail "lab names do not resolve"
 [ "$(dig +short @"$LAB_IP" doubleclick.net)" = 0.0.0.0 ] || fail "the ad server is not blocked"

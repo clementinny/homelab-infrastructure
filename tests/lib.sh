@@ -9,3 +9,9 @@ wait_for() { # SECONDS DESCRIPTION COMMAND...
   done
   pass "$what after $((SECONDS - start))s"
 }
+load_env() {
+  set -a
+  # shellcheck source=/dev/null
+  . ./.env
+  set +a
+}
