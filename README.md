@@ -13,6 +13,8 @@ git clone https://github.com/clementinny/homelab-infrastructure homelab && cd ho
 That creates random passwords, starts 15 containers, gives every service a name such as
 `nextcloud.lab.home.arpa`, and then checks that each one answers.
 
+![Homepage with every service and a green dot next to each](docs/images/homepage.png)
+
 ## What runs here
 
 ```mermaid
@@ -71,6 +73,18 @@ Containers that start are the easy part. On every change, GitHub Actions takes a
    with what was there before.
 4. **Checks the exposure**: no port open on all interfaces, no route from the metrics network to the internet,
    no proxy password in the logs.
+
+![Grafana dashboard: Jellyfin is red for a minute and a half, then green again](docs/images/grafana.png)
+
+*From a test run. The long red band is Jellyfin being stopped on purpose; the short ones are services still starting.*
+
+Measured on GitHub's standard Ubuntu runner on 28 December 2026:
+
+| | |
+|---|---|
+| Empty machine to every service answering, image downloads included | 123–145 s |
+| Service stops to alert delivered | 81–87 s, of which 60 s is a deliberate wait so that restarts stay quiet |
+| All data deleted to everything restored and checked | 35–65 s, for a nearly empty Nextcloud |
 
 The tests are short shell scripts: [`tests/stack.sh`](tests/stack.sh) and [`tests/recovery.sh`](tests/recovery.sh).
 
