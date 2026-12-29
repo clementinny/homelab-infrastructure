@@ -67,8 +67,8 @@ Measured on GitHub's standard Ubuntu runner on 28 December 2026:
 
 | | |
 |---|---|
-| Empty machine to every service answering, image downloads included | 123–145 s |
-| Service stops to alert delivered | 81–87 s, of which 60 s is a deliberate wait so that restarts stay quiet |
+| Empty machine to every service answering, image downloads included | 108–145 s |
+| Service stops to alert delivered | 77–87 s, of which 60 s is a deliberate wait so that restarts stay quiet |
 | All data deleted to everything restored and checked | 35–65 s, for a nearly empty Nextcloud |
 
 The tests are short shell scripts: [`tests/stack.sh`](tests/stack.sh) and [`tests/recovery.sh`](tests/recovery.sh).
