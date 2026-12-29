@@ -1,0 +1,10 @@
+title: Homelab
+headerStyle: clean
+theme: dark
+color: slate
+statusStyle: dot
+hideVersion: true
+layout:
+  Apps: { style: row, columns: 2 }
+  Network: { style: row, columns: 2 }
+  Operations: { style: row, columns: 3 }

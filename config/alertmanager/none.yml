@@ -1,0 +1,3 @@
+# Alerts are visible in Grafana but not sent anywhere. Turn sending on with ./lab alerts
+route: { receiver: nobody }
+receivers: [{ name: nobody }]

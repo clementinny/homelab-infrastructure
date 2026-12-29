@@ -1,0 +1,31 @@
+# Template. ./lab up fills in the @PLACEHOLDERS@ on the first start only;
+# after that AdGuard Home owns its copy and the web UI is where you change it.
+http:
+  address: 0.0.0.0:3000
+users:
+  - name: admin
+    password: "@HASH@"
+dns:
+  bind_hosts: [0.0.0.0]
+  port: 53
+  upstream_dns:
+    - https://cloudflare-dns.com/dns-query
+    - https://dns.quad9.net/dns-query
+  bootstrap_dns: [1.1.1.1, 9.9.9.9]
+  ratelimit: 0
+filters:
+  - enabled: true
+    id: 1
+    name: AdGuard DNS filter
+    url: https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt
+filtering:
+  protection_enabled: true
+  filtering_enabled: true
+  rewrites_enabled: true
+  rewrites:
+    - domain: "*.@DOMAIN@"
+      answer: "@IP@"
+      enabled: true
+querylog:
+  interval: 168h
+schema_version: 35

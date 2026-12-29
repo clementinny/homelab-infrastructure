@@ -1,429 +1,117 @@
-# Personal Homelab Infrastructure Project
+# Homelab
 
-## Overview
+[![test](https://github.com/clementinny/homelab-infrastructure/actions/workflows/test.yml/badge.svg)](https://github.com/clementinny/homelab-infrastructure/actions/workflows/test.yml)
 
-This project represents a personal homelab infrastructure built for learning Linux server administration, Docker containerization, self-hosted services, monitoring, VPN-based remote access, DNS filtering, reverse proxy routing and basic security hardening.
-
-The homelab runs inside an Ubuntu Server virtual machine hosted in VirtualBox on a Windows machine. The main goal of the project is to simulate a small private infrastructure environment similar to what could be found in a junior sysadmin, IT support, NOC or DevOps learning path.
-
-The environment is not exposed directly to the public internet. Remote access is handled through Tailscale, a WireGuard-based mesh VPN.
-
----
-
-## Project Goals
-
-The main goals of this homelab were:
-
-* Deploy and manage multiple self-hosted services using Docker Compose.
-* Learn Linux server administration through SSH.
-* Configure a reverse proxy for cleaner service access.
-* Implement private remote access using a VPN.
-* Set up monitoring, alerting and dashboards.
-* Configure DNS-level ad and tracker blocking.
-* Apply basic security hardening.
-* Create automated backups for important services.
-* Build a practical project suitable for a technical CV/portfolio.
-
----
-
-## Architecture
-
-The current architecture is:
-
-```text
-Windows Host
-└── VirtualBox
-    └── Ubuntu Server VM
-        ├── Docker Engine
-        ├── Docker Compose services
-        ├── Nginx Proxy Manager
-        ├── Tailscale VPN
-        ├── UFW Firewall
-        └── Backup scripts + cron jobs
-```
-
-Service access is mainly done through:
-
-```text
-User device
-→ Tailscale VPN
-→ Ubuntu Server VM
-→ Nginx Proxy Manager
-→ Docker container
-```
-
----
-
-## Technologies Used
-
-* Ubuntu Server
-* VirtualBox
-* SSH
-* Docker Engine
-* Docker Compose
-* Nginx Proxy Manager
-* Tailscale VPN
-* AdGuard Home
-* Nextcloud
-* Jellyfin
-* Uptime Kuma
-* Grafana
-* Prometheus
-* Node Exporter
-* cAdvisor
-* Portainer
-* Homepage
-* Bash scripting
-* Cron jobs
-* UFW firewall
-* WinSCP / SFTP
-
----
-
-## Services Deployed
-
-### Nextcloud
-
-Nextcloud was deployed as a private cloud storage service using Docker Compose and MariaDB.
-
-Main features configured:
-
-* Private cloud storage
-* MariaDB database backend
-* Persistent Docker volumes
-* Access through Nginx Proxy Manager
-* Two-Factor Authentication enabled
-* Automated database and configuration backups
-* Background jobs configured through cron
-
-Access:
-
-```text
-http://nextcloud.local
-```
-
----
-
-### Jellyfin
-
-Jellyfin was deployed as a self-hosted media server.
-
-Main features configured:
-
-* Media library hosting
-* Persistent configuration and cache folders
-* Media folder mounted into the container
-* Access through Nginx Proxy Manager
-* Direct host port exposure removed during hardening
-
-Access:
-
-```text
-http://jellyfin.local
-```
-
----
-
-### Uptime Kuma
-
-Uptime Kuma was deployed for uptime monitoring.
-
-Main features configured:
-
-* Service availability monitoring
-* Discord webhook notifications
-* Monitoring for web services and ports
-* Persistent storage
-* Access through Nginx Proxy Manager
-
-Access:
-
-```text
-http://kuma.local
-```
-
----
-
-### Grafana + Prometheus + Node Exporter + cAdvisor
-
-A monitoring stack was deployed to observe system and container metrics.
-
-Components:
-
-* Prometheus for metrics collection
-* Node Exporter for host metrics
-* cAdvisor for Docker container metrics
-* Grafana for dashboards and visualization
-
-Grafana was connected to Prometheus as a data source. A Node Exporter dashboard was imported for visual monitoring.
-
-Access:
-
-```text
-http://grafana.local
-```
-
-During security hardening, direct access to Prometheus, cAdvisor and Node Exporter was reduced so that metrics are mainly consumed internally.
-
----
-
-### Nginx Proxy Manager
-
-Nginx Proxy Manager was deployed as a reverse proxy.
-
-Main features configured:
-
-* Proxy hosts for self-hosted services
-* Local service domains
-* Centralized routing to containers
-* Docker internal network integration
-
-Examples of local domains:
-
-```text
-homepage.local
-nextcloud.local
-jellyfin.local
-kuma.local
-grafana.local
-portainer.local
-```
-
-Access:
-
-```text
-http://100.65.149.41:8181
-```
-
----
-
-### Homepage
-
-Homepage was deployed as a central dashboard for accessing homelab services.
-
-Services included in the dashboard:
-
-* Nextcloud
-* Jellyfin
-* Uptime Kuma
-* Grafana
-* Prometheus
-* Portainer
-* Nginx Proxy Manager
-* AdGuard Home
-* Tailscale
-
-Access:
-
-```text
-http://homepage.local
-```
-
----
-
-### Portainer
-
-Portainer was deployed as a Docker management interface.
-
-Main features configured:
-
-* Container overview
-* Docker volume/network visibility
-* Web-based Docker administration
-
-During hardening, the direct HTTP port was removed and only the HTTPS port remained exposed.
-
-Access:
-
-```text
-http://portainer.local
-```
-
----
-
-### AdGuard Home
-
-AdGuard Home was deployed as a DNS filtering and ad-blocking service.
-
-Main features configured:
-
-* DNS-level ad and tracker blocking
-* DNS query logging
-* Manual DNS testing from Windows
-* Integration into Homepage
-* Monitoring through Uptime Kuma
-
-Test result:
-
-```text
-doubleclick.net → 0.0.0.0
-```
-
-This confirmed that AdGuard Home was correctly blocking advertising/tracking domains.
-
-Access:
-
-```text
-http://100.65.149.41:3003
-```
-
----
-
-## Networking
-
-The Ubuntu Server VM runs behind VirtualBox NAT. SSH access from Windows is done using VirtualBox port forwarding:
-
-```text
-Host: 127.0.0.1:2222
-Guest: Ubuntu VM port 22
-```
-
-SSH command:
+A private cloud, media server, ad-blocking DNS and full monitoring on one Ubuntu machine.
+It starts with one command, is reachable only through a VPN, and can be rebuilt from its own backups.
 
 ```bash
-ssh miron@127.0.0.1 -p 2222
+git clone https://github.com/clementinny/homelab-infrastructure homelab && cd homelab
+./lab up
 ```
 
-Remote private access is handled through Tailscale.
+That creates random passwords, starts 15 containers, gives every service a name such as
+`nextcloud.lab.home.arpa`, and then checks that each one answers.
 
-Tailscale IP used by the homelab:
+![Homepage with every service and a green dot next to each](docs/images/homepage.png)
 
-```text
-100.65.149.41
+## What runs here
+
+```mermaid
+flowchart TB
+    device([Phone or laptop]) -->|Tailscale VPN| entry
+
+    subgraph host[Ubuntu Server]
+        entry[AdGuard Home: names and ad blocking<br/>Nginx Proxy Manager: routing]
+        apps[Homepage, Nextcloud, Jellyfin<br/>Uptime Kuma, Portainer]
+        metrics[Grafana, Prometheus, exporters<br/><i>network without internet</i>]
+        db[(MariaDB<br/><i>network without internet</i>)]
+        restic[restic]
+        alerts[Alertmanager]
+    end
+
+    entry --> apps & metrics
+    apps -->|Nextcloud| db
+    apps -.-> restic
+    db -.-> restic
+    metrics --> alerts
+    restic -->|encrypted backup| storage([Other disk or S3])
+    alerts -->|outage, full disk, old backup| discord([Discord])
 ```
 
----
+| | |
+|---|---|
+| **Files** | Nextcloud with MariaDB and scheduled background jobs |
+| **Media** | Jellyfin |
+| **Network** | AdGuard Home for DNS, Nginx Proxy Manager for routing, Tailscale for access |
+| **Monitoring** | Prometheus, Grafana, Alertmanager, Uptime Kuma, three exporters |
+| **Operations** | Homepage as the start page, Portainer, restic for backups |
 
-## Reverse Proxy Setup
+## Tested by breaking it
 
-Most services are connected to a shared Docker network named:
+Containers that start are the easy part. On every change, GitHub Actions takes an empty Ubuntu machine and:
 
-```text
-proxy
-```
+1. **Starts the whole lab** and asks every service for an answer through the proxy.
+2. **Stops Jellyfin** and waits for the Discord alert, then starts it and waits for the all-clear.
+   A small stand-in receives the messages instead of Discord.
+3. **Deletes every volume**, restores the backup, and compares a file, a user account and a Grafana folder
+   with what was there before.
+4. **Checks the exposure**: no port open on all interfaces, no route from the metrics network to the internet,
+   no proxy password in the logs.
 
-Nginx Proxy Manager uses this Docker network to route requests directly to container names.
+![Grafana dashboard: Jellyfin is red for a minute and a half, then green again](docs/images/grafana.png)
 
-Example:
+*From a test run. The long red band is Jellyfin being stopped on purpose; the short ones are services still starting.*
 
-```text
-grafana.local
-→ Nginx Proxy Manager
-→ grafana:3000
-```
+Measured on GitHub's standard Ubuntu runner on 28 December 2026:
 
-This avoids exposing every service directly through host ports.
+| | |
+|---|---|
+| Empty machine to every service answering, image downloads included | 108–145 s |
+| Service stops to alert delivered | 77–87 s, of which 60 s is a deliberate wait so that restarts stay quiet |
+| All data deleted to everything restored and checked | 35–65 s, for a nearly empty Nextcloud |
 
----
+The tests are short shell scripts: [`tests/stack.sh`](tests/stack.sh) and [`tests/recovery.sh`](tests/recovery.sh).
 
-## Security Hardening
+## Daily use
 
-Several basic hardening steps were applied:
+| Command | What it does |
+|---|---|
+| `./lab up` | Start everything. Safe to run again: it only adds what is missing |
+| `./lab check` | Test every service, DNS and open ports |
+| `./lab backup` | Encrypted snapshot, with the database and files taken together |
+| `./lab schedule` | Do that every night at 03:30 |
+| `./lab restore` | Go back to the last backup |
+| `./lab alerts` | Send alerts to a Discord channel |
+| `./lab update` | Back up first, then update |
 
-* UFW firewall enabled.
-* Default incoming connections denied.
-* Outgoing connections allowed.
-* SSH allowed.
-* Tailscale interface allowed.
-* Nextcloud Two-Factor Authentication enabled.
-* Unnecessary Docker host port mappings removed.
-* Portainer HTTP port removed.
-* AdGuard setup port removed after installation.
-* Services routed through Nginx Proxy Manager instead of direct host ports.
-* No public router port forwarding configured.
-* Access mainly restricted through Tailscale VPN.
+## Problems worth knowing about
 
-UFW rules:
+**UFW does not protect Docker ports.** Docker writes its own firewall rules, so `ports: "3000:3000"` is open to the
+whole network even with `ufw default deny incoming`. Here every port is bound to one address, normally the Tailscale
+one, and `./lab check` fails if a port is open on all of them.
 
-```text
-allow 22/tcp
-allow in on tailscale0
-default deny incoming
-default allow outgoing
-```
+**A backup nobody restored is a guess.** The restore runs in CI. A separate alert fires when the last good
+backup is more than 26 hours old, because a scheduled job that stops running makes no noise.
 
----
+**Copying a database while it is being written gives a broken copy.** Five services keep one inside their own
+folder. They are paused while their snapshot
+is taken, and Nextcloud goes into maintenance mode while its database and files are copied.
 
-## Backup Strategy
+**Nginx Proxy Manager logs its first password.** That happens when the account comes from environment variables,
+the usual way to automate it. The `lab` script creates the account through the API instead, and CI searches the log.
 
-Automated backup scripts were created using Bash and cron.
+## Limits
 
-### General Homelab Backup
+- It is a single machine: when it is off, everything is off.
+- Traffic inside the VPN uses plain HTTP. Tailscale encrypts it on the way, but browsers still show "not secure".
+- Films and music are not in the backup, only Jellyfin's own data.
+- By default backups go to a folder on the same machine. Set `BACKUP_DIR` to another disk or `RESTIC_REPOSITORY` to
+  an S3 bucket before relying on them.
 
-A script was created to back up selected homelab service configurations.
+## More
 
-### Nextcloud Backup
+[Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Services and first sign-in](SERVICES.md) · [Setup and commands](COMMANDS.md)
 
-A separate script was created for Nextcloud.
-
-It backs up:
-
-* Nextcloud MariaDB database
-* Nextcloud configuration folder
-
-Backup files are stored in:
-
-```text
-/home/miron/homelab/backups/nextcloud
-```
-
-Cron is used to run the backup automatically every day.
-
-Nextcloud background jobs were also configured using cron to improve maintenance and reliability.
-
----
-
-## Current Limitations
-
-This homelab is designed as a private learning environment, not as a production-grade public server.
-
-Current limitations:
-
-* Services are not exposed publicly on the internet.
-* HTTPS with public certificates is not configured yet.
-* External backup storage is understood but not currently used.
-* TrueNAS/ZFS storage is planned as a future separate lab.
-* Proxmox virtualization is planned as a future separate lab.
-* Some services are intended for educational use only.
-
----
-
-## Future Improvements
-
-Planned future improvements:
-
-* TrueNAS SCALE / ZFS storage lab
-* Proxmox VE lab
-* Manual WireGuard VPN configuration
-* Gitea self-hosted Git service
-* More advanced backup strategy
-* HTTPS with a real domain and DNS challenge
-* Better documentation with screenshots and diagrams
-* Infrastructure diagram
-* Service table with ports and access methods
-
----
-
-## Skills Practiced
-
-This project helped develop practical skills in:
-
-* Linux server administration
-* Docker and Docker Compose
-* Container networking
-* Reverse proxy configuration
-* VPN-based private access
-* DNS filtering
-* Monitoring and alerting
-* Dashboarding with Grafana
-* Backup automation
-* Basic firewall configuration
-* Self-hosted cloud services
-* Service hardening
-* Troubleshooting network and container issues
-
----
-
-## CV Summary
-
-Personal Homelab Infrastructure Project — Built and administered an Ubuntu Server homelab using Docker Compose, Nginx Proxy Manager, Tailscale VPN, Nextcloud, Jellyfin, AdGuard Home, Uptime Kuma, Grafana, Prometheus and Portainer. Implemented monitoring, Discord alerts, DNS filtering, reverse proxy routing, automated backups, UFW firewall rules, Nextcloud 2FA and reduced exposed Docker ports.
+The first version of this lab was set up by hand in a VirtualBox machine and described in documents.
+This repository is that lab rewritten as code.

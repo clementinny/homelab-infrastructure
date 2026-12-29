@@ -1,0 +1,7 @@
+# Only for tests: a stand-in for Discord that prints what it receives.
+services:
+  discord-mock:
+    image: python:3.14-alpine
+    command: ["python", "-u", "/mock.py"]
+    volumes: ["./tests/discord_mock.py:/mock.py:ro"]
+    networks: [proxy]

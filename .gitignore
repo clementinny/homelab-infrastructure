@@ -1,4 +1,11 @@
+.env
+secrets/
+backups/
+media/
 *.log
 *.bak
 .DS_Store
 Thumbs.db
+node_modules/
+.lab.lock
+screenshots/
